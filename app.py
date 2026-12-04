@@ -23,6 +23,7 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gtk, GLib, Gdk, Gio, Pango
 
 from unity_decompile import decompile_unity_file
+from unity_export import ExportError, export_unity_game
 
 
 # =====================================================================
@@ -1081,18 +1082,26 @@ class UniPortWindow(Gtk.ApplicationWindow):
             return
 
         output_dir = Path(folder)
-        total = 0
+        exported = []
         for src in self.files:
             try:
+                # Сначала декомпилируем ресурсы Unity
                 count = decompile_unity_file(src, output_dir / "decompiled")
-                total += count
                 self.append_log(f"{src.name}: извлечено {count} объектов", "ok")
+                # Затем экспортируем полноценную Windows-сборку, если это .exe/папка с игрой
+                try:
+                    exe_path = export_unity_game(src, output_dir / "exported")
+                    exported.append(exe_path)
+                except ExportError:
+                    # Не каждый Unity-файл является полноценной Windows-сборкой — это нормально
+                    pass
             except Exception as exc:
                 self.append_log(f"{src.name}: ошибка — {exc}", "error")
 
-        self.status_label.set_text(
-            f"Готово. Всего извлечено объектов: {total} -> {output_dir}"
-        )
+        msg = f"Готово. Всего извлечено объектов: {total} -> {output_dir}"
+        if exported:
+            msg += " | Экспорт: " + ", ".join(str(e) for e in exported)
+        self.status_label.set_text(msg)
 
     def _on_open_folder_clicked(self, *_):
         folder = self.folder_chooser.get_filename()
