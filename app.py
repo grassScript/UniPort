@@ -36,13 +36,22 @@ class UniPortWindow(Gtk.Window):
 
     def on_start_clicked(self, widget):
         folder = self.folder_chooser.get_filename()
-        if folder:
-            self.status_label.set_text("Декомпиляция...")
-            output = Path(folder) / "_decompiled"
-            count = decompile_unity_file(Path(folder), output)
-            self.status_label.set_text(f"Готово. Извлечено объектов: {count} -> {output}")
-        else:
+        if not folder:
             self.status_label.set_text("Сначала выбери папку с игрой!")
+            return
+
+        apk_files = list(Path(folder).glob("*.apk"))
+        if len(apk_files) == 0:
+            self.status_label.set_text("Ошибка: .apk файл не найден в папке")
+            return
+        if len(apk_files) > 1:
+            self.status_label.set_text(f"Ошибка: найдено {len(apk_files)} .apk файлов, ожидался ровно один")
+            return
+
+        self.status_label.set_text("Декомпиляция...")
+        output = Path(folder) / "_decompiled"
+        count = decompile_unity_file(apk_files[0], output)
+        self.status_label.set_text(f"Готово. Извлечено объектов: {count} -> {output}")
 
 win = UniPortWindow()
 win.connect("destroy", Gtk.main_quit)
