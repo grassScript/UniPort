@@ -1,6 +1,8 @@
 import gi
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk
+from pathlib import Path
+from unity_decompile import decompile_unity_file
 
 class UniPortWindow(Gtk.Window):
     def __init__(self):
@@ -35,7 +37,10 @@ class UniPortWindow(Gtk.Window):
     def on_start_clicked(self, widget):
         folder = self.folder_chooser.get_filename()
         if folder:
-            self.status_label.set_text(f"Выбрано: {folder}")
+            self.status_label.set_text("Декомпиляция...")
+            output = Path(folder) / "_decompiled"
+            count = decompile_unity_file(Path(folder), output)
+            self.status_label.set_text(f"Готово. Извлечено объектов: {count} -> {output}")
         else:
             self.status_label.set_text("Сначала выбери папку с игрой!")
 
