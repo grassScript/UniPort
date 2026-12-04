@@ -23,7 +23,7 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gtk, GLib, Gdk, Gio, Pango
 
 from unity_decompile import decompile_unity_file
-from unity_export import ExportError, export_unity_game
+from unity_export import ExportError, export_unity_game, apk_to_windows
 
 
 # =====================================================================
@@ -1088,9 +1088,13 @@ class UniPortWindow(Gtk.ApplicationWindow):
                 # Сначала декомпилируем ресурсы Unity
                 count = decompile_unity_file(src, output_dir / "decompiled")
                 self.append_log(f"{src.name}: извлечено {count} объектов", "ok")
-                # Затем экспортируем полноценную Windows-сборку, если это .exe/папка с игрой
+                # Экспортируем / конвертируем в Windows-сборку
                 try:
-                    exe_path = export_unity_game(src, output_dir / "exported")
+                    if src.suffix.lower() == ".apk":
+                        # Экспериментальная конвертация APK -> Windows
+                        exe_path = apk_to_windows(src, output_dir / "exported")
+                    else:
+                        exe_path = export_unity_game(src, output_dir / "exported")
                     exported.append(exe_path)
                 except ExportError:
                     # Не каждый Unity-файл является полноценной Windows-сборкой — это нормально
