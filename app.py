@@ -1077,22 +1077,59 @@ class UniPortWindow(Gtk.ApplicationWindow):
 
         folder = self.folder_chooser.get_filename()
         if not folder:
-            self.status_label.set_text("Сначала выбери папку с игрой!")
+            self.status_label.set_text("Сначала выберите папку сохранения!")
             return
 
-        apk_files = list(Path(folder).glob("*.apk"))
-        if len(apk_files) == 0:
-            self.status_label.set_text("Ошибка: .apk файл не найден в папке")
-            return
-        if len(apk_files) > 1:
-            self.status_label.set_text(f"Ошибка: найдено {len(apk_files)} .apk файлов, ожидался ровно один")
-            return
+        output_dir = Path(folder)
+        total = 0
+        for src in self.files:
+            try:
+                count = decompile_unity_file(src, output_dir / "decompiled")
+                total += count
+                self.append_log(f"{src.name}: извлечено {count} объектов", "ok")
+            except Exception as exc:
+                self.append_log(f"{src.name}: ошибка — {exc}", "error")
 
-        self.status_label.set_text("Декомпиляция...")
-        output = Path(folder) / "_decompiled"
-        count = decompile_unity_file(apk_files[0], output)
-        self.status_label.set_text(f"Готово. Извлечено объектов: {count} -> {output}")
+        self.status_label.set_text(
+            f"Готово. Всего извлечено объектов: {total} -> {output_dir}"
+        )
+
+    def _on_open_folder_clicked(self, *_):
+        folder = self.folder_chooser.get_filename()
+        if folder:
+            import subprocess
+            subprocess.Popen(["xdg-open", folder])
+
+    def _on_cancel_clicked(self, *_):
+        self._cancel_event.set()
+        self.set_status("Отмена...")
+
+    def _on_save_log_clicked(self, *_):
+        pass
+
+    def _show_about(self, *_):
+        dialog = Gtk.AboutDialog()
+        dialog.set_program_name(APP_NAME)
+        dialog.set_version(APP_VERSION)
+        dialog.run()
+        dialog.destroy()
 
 if __name__ == "__main__":
+
+    class UniPortApplication(Gtk.Application):
+        def __init__(self):
+            super().__init__(application_id=APP_ID)
+
+        def do_activate(self):
+            win = UniPortWindow(self)
+            win.show_all()
+
+        def do_startup(self):
+            Gtk.Application.do_startup(self)
+
+    def main():
+        app = UniPortApplication()
+        return app.run(sys.argv)
+
     raise SystemExit(main())
     
