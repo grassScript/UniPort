@@ -11,6 +11,10 @@ import threading
 import time
 
 import gi
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gtk
+from pathlib import Path
+from unity_decompile import decompile_unity_file
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
@@ -1072,290 +1076,22 @@ class UniPortWindow(Gtk.ApplicationWindow):
             return
 
         folder = self.folder_chooser.get_filename()
-        output_root = Path(folder) if folder else None
-        if output_root:
-            self.settings.last_folder = str(output_root)
-            self.settings.save()
-
-        self._cancel_event.clear()
-        self._set_busy(True)
-        self._start_time = time.time()
-        self._show_progress(True)
-        self.progress_bar.set_fraction(0)
-        self.progress_label.set_text("Подготовка...")
-        self.progress_time.set_text("0:00")
-
-        self.append_log(
-            f"--- Начало обработки {len(self.files)} файл(ов) ---", "info"
-        )
-
-        threading.Thread(
-            target=self._run_extraction,
-            args=(list(self.files), output_root),
-            daemon=True,
-        ).start()
-
-        GLib.timeout_add(200, self._tick_progress)
-
-    def _show_progress(self, show: bool):
-        if show:
-            self.progress_box.show_all()
-        else:
-            self.progress_box.hide()
-
-    def _tick_progress(self):
-        if not self._processing:
-            return False
-        elapsed = int(time.time() - self._start_time)
-        self.progress_time.set_text(
-            f"{elapsed // 60}:{elapsed % 60:02d}"
-        )
-        return True
-
-    def _on_cancel_clicked(self, *_):
-        if not self._processing:
+        if not folder:
+            self.status_label.set_text("Сначала выбери папку с игрой!")
             return
-        self._cancel_event.set()
-        self.cancel_button.set_sensitive(False)
-        self.append_log("Запрошена отмена...", "warn")
-        self.set_status("Отмена после текущего файла...")
 
-    # ---------------------------------------------------------------
-
-    def _run_extraction(self, files: list[Path], output_root: Path | None):
-        total = 0
-        results = []
-        try:
-            for idx, path in enumerate(files):
-                if self._cancel_event.is_set():
-                    GLib.idle_add(
-                        self._on_finished,
-                        total, results, True,
-                    )
-                    return
-
-                if output_root and len(files) > 1:
-                    out_dir = output_root / path.stem
-                elif output_root:
-                    out_dir = output_root
-                else:
-                    out_dir = path.parent / f"{path.stem}_extracted"
-
-                try:
-                    out_dir.mkdir(parents=True, exist_ok=True)
-                except OSError as exc:
-                    results.append((path, out_dir, 0, str(exc)))
-                    GLib.idle_add(
-                        self.append_log,
-                        f"[ERROR] {path.name}: {exc}", "error",
-                    )
-                    continue
-
-                GLib.idle_add(
-                    self._on_file_start, idx, len(files), path
-                )
-
-                try:
-                    count = decompile_unity_file(
-                        path, out_dir,
-                        on_log=lambda msg: GLib.idle_add(
-                            self.append_log, str(msg), None
-                        ),
-                    )
-                    total += count
-                    results.append((path, out_dir, count, None))
-                    GLib.idle_add(
-                        self.append_log,
-                        f"[OK] {path.name}: извлечено {count}",
-                        "ok",
-                    )
-                except Exception as exc:
-                    results.append((path, out_dir, 0, str(exc)))
-                    GLib.idle_add(
-                        self.append_log,
-                        f"[ERROR] {path.name}: {exc}", "error",
-                    )
-
-                GLib.idle_add(
-                    self._on_file_done, idx + 1, len(files)
-                )
-
-            GLib.idle_add(
-                self._on_finished, total, results, False,
-            )
-        except Exception as exc:
-            GLib.idle_add(
-                self.append_log,
-                f"[FATAL] {exc}", "error",
-            )
-            GLib.idle_add(
-                self._on_finished, total, results, False,
-            )
-
-    def _on_file_start(self, idx, total, path):
-        self.progress_bar.set_fraction(idx / total)
-        self.progress_label.set_text(
-            f"Обработка: {path.name}  ({idx + 1}/{total})"
-        )
-        return False
-
-    def _on_file_done(self, done, total):
-        self.progress_bar.set_fraction(done / total)
-        return False
-
-    def _on_finished(self, total, results, cancelled):
-        self._set_busy(False)
-        self._show_progress(False)
-
-        elapsed = int(time.time() - self._start_time)
-        time_str = f"{elapsed // 60}:{elapsed % 60:02d}"
-
-        success = sum(1 for r in results if r[3] is None)
-        failed = len(results) - success
-
-        if cancelled:
-            msg = (f"Отменено. Успешно: {success}, "
-                   f"ошибок: {failed}, объектов: {total}")
-            self.set_status(msg)
-            self.append_log(msg, "warn")
-        elif failed == 0:
-            msg = (f"Готово за {time_str}. Файлов: {success}, "
-                   f"извлечено объектов: {total}")
-            self.set_status(msg)
-            self.append_log(msg, "ok")
-        else:
-            msg = (f"Завершено с ошибками за {time_str}. "
-                   f"Успешно: {success}, ошибок: {failed}, "
-                   f"объектов: {total}")
-            self.set_status(msg)
-            self.append_log(msg, "warn")
-
-        # последняя выходная папка
-        if results:
-            self._last_output_dir = results[-1][1]
-            self.open_folder_btn.set_sensitive(
-                self._last_output_dir.exists()
-            )
-
-        # сохранить лог?
-        if self.settings.save_log and results:
-            self._auto_save_log(results[-1][1])
-
-        # уведомление
-        if self.settings.notify and not cancelled and success:
-            self._send_notification(total, failed)
-
-        # автооткрытие
-        if (self.settings.auto_open and not cancelled
-                and self._last_output_dir):
-            self._open_folder(self._last_output_dir)
-
-        return False
-
-    def _send_notification(self, total, failed):
-        try:
-            notif = Gio.Notification.new(
-                "UniPort — извлечение завершено"
-            )
-            body = f"Извлечено объектов: {total}"
-            if failed:
-                body += f" (с ошибками: {failed})"
-            notif.set_body(body)
-            notif.set_icon(
-                Gio.ThemedIcon.new("applications-utilities")
-            )
-            self.get_application().send_notification(None, notif)
-        except Exception:
-            pass
-
-    def _auto_save_log(self, output_dir: Path):
-        try:
-            log_file = output_dir / "uniport.log"
-            start = self.log_buffer.get_start_iter()
-            end = self.log_buffer.get_end_iter()
-            text = self.log_buffer.get_text(start, end, True)
-            log_file.write_text(text, encoding="utf-8")
-            self.append_log(f"Журнал сохранён: {log_file}", "ok")
-        except Exception as exc:
-            self.append_log(f"Не удалось сохранить журнал: {exc}", "error")
-
-    # ---------------------------------------------------------------
-
-    def _on_open_folder_clicked(self, *_):
-        if self._last_output_dir:
-            self._open_folder(self._last_output_dir)
-
-    def _open_folder(self, path: Path):
-        if not path.exists():
+        apk_files = list(Path(folder).glob("*.apk"))
+        if len(apk_files) == 0:
+            self.status_label.set_text("Ошибка: .apk файл не найден в папке")
             return
-        try:
-            subprocess.Popen(["xdg-open", str(path)])
-        except Exception as exc:
-            self.append_log(f"Не удалось открыть папку: {exc}", "error")
+        if len(apk_files) > 1:
+            self.status_label.set_text(f"Ошибка: найдено {len(apk_files)} .apk файлов, ожидался ровно один")
+            return
 
-    def _on_save_log_clicked(self, *_):
-        dialog = Gtk.FileChooserDialog(
-            title="Сохранить журнал",
-            transient_for=self,
-            action=Gtk.FileChooserAction.SAVE,
-        )
-        dialog.add_buttons(
-            Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
-            Gtk.STOCK_SAVE, Gtk.ResponseType.OK,
-        )
-        dialog.set_do_overwrite_confirmation(True)
-        dialog.set_current_name("uniport.log")
-
-        if dialog.run() == Gtk.ResponseType.OK:
-            try:
-                start = self.log_buffer.get_start_iter()
-                end = self.log_buffer.get_end_iter()
-                text = self.log_buffer.get_text(start, end, True)
-                Path(dialog.get_filename()).write_text(
-                    text, encoding="utf-8"
-                )
-                self.append_log(
-                    f"Журнал сохранён: {dialog.get_filename()}", "ok"
-                )
-            except Exception as exc:
-                self.append_log(
-                    f"Ошибка сохранения: {exc}", "error"
-                )
-        dialog.destroy()
-
-    def _show_about(self):
-        about = Gtk.AboutDialog(transient_for=self, modal=True)
-        about.set_program_name(APP_NAME)
-        about.set_version(APP_VERSION)
-        about.set_comments(
-            "Извлечение и обработка ресурсов Unity"
-        )
-        about.set_license_type(Gtk.License.MIT_X11)
-        about.set_logo_icon_name("applications-utilities")
-        about.run()
-        about.destroy()
-
-
-# =====================================================================
-#  Приложение
-# =====================================================================
-
-class UniPortApp(Gtk.Application):
-    def __init__(self):
-        super().__init__(application_id=APP_ID)
-        self.window: UniPortWindow | None = None
-
-    def do_activate(self):
-        if self.window is None:
-            self.window = UniPortWindow(self)
-        self.window.show_all()
-        self.window.present()
-
-
-def main() -> int:
-    app = UniPortApp()
-    return app.run(sys.argv)
-
+        self.status_label.set_text("Декомпиляция...")
+        output = Path(folder) / "_decompiled"
+        count = decompile_unity_file(apk_files[0], output)
+        self.status_label.set_text(f"Готово. Извлечено объектов: {count} -> {output}")
 
 if __name__ == "__main__":
     raise SystemExit(main())
